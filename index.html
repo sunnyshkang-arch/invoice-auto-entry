@@ -539,14 +539,48 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // 엑셀에 붙이면 AB칸만 빨간 배경이 되는 HTML 표 (나머지 칸은 서식 지정 없음)
+  const serial = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000) : null; };
+
+  /* hhhhh 시트 최신 행(1346~1348행)의 셀 서식을 그대로 옮긴 표: 맑은 고딕 11, 가는 테두리(위쪽 없음), 세로 가운데,
+     칸별 표시형식·정렬·배경색. t: txt=글자 / auto=숫자면 숫자 / num=숫자 / date=날짜 / pct=% / f=수식 */
+  const DATEF = 'mm\\/dd\\/yyyy', ACC0 = '_-* #,##0_-;\\-* #,##0_-;_-* "-"_-;_-@_-', ACC2 = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"_-;_-@_-';
+  const STYLE = {
+    'I 회사': { t: 'txt', al: 'left' }, 'J 고객': { t: 'txt', al: 'left' }, 'K NON cancel': { t: 'auto', al: 'left' }, 'L Total N차': { t: 'auto', al: 'left' },
+    'M WHT서류': { t: 'date', al: 'center', nf: DATEF }, 'N WHT메일': { t: 'date', al: 'center', nf: DATEF },
+    'O 인보이스No': { t: 'txt', al: 'left' }, 'P 발행일': { t: 'date', al: 'right', nf: DATEF }, 'Q SOW': { t: 'txt', al: 'left', va: 'top' },
+    'R 연차': { t: 'auto', al: 'left', nf: '0' }, 'S left year': { t: 'f', al: 'left', nf: '0' },
+    'T 시작': { t: 'date', al: 'center', nf: DATEF }, 'U 종료': { t: 'date', al: 'left', nf: DATEF },
+    'V 제품': { t: 'txt', al: 'left' }, 'W 지급조건': { t: 'txt', al: 'left' }, 'X PO': { t: 'txt', al: 'left' },
+    'Y 담당자': { t: 'txt', al: 'left', wrap: true }, 'Z 메모': { t: 'txt', al: 'left' },
+    'AA 만기일': { t: 'date', al: 'left', nf: DATEF }, 'AB BofA입금': { t: 'date', al: 'left', nf: DATEF, bg: '#FF0000' },
+    'AC 경과일': { t: 'f', al: 'right', nf: '0_ ;[Red]\\-0\\ ' },
+    'AD 금액': { t: 'num', al: 'right', nf: 'AMT', bg: '#FFC000' }, 'AE 통화': { t: 'txt', al: 'left' }, 'AF 세율': { t: 'pct', al: 'left', nf: '0.0%' },
+    'AG 법인세': { t: 'f', al: 'left', nf: ACC2 }, 'AH 지소세': { t: 'f', al: 'left', nf: ACC2 },
+    'AI 원천세': { t: 'f', al: 'left', nf: ACC2, bg: '#E2EFDA' }, 'AJ 송금액': { t: 'f', al: 'center', nf: ACC2 }
+  };
+
   function toHTML(rowObj, rowNum) {
     const tsv = toTSV(rowObj, rowNum).split('\t');
+    const cur = String(rowObj.cell['AE 통화'] || '').toUpperCase();
     const tds = COLS.map((k, i) => {
-      const st = FILL[k] ? ` bgcolor="${FILL[k]}" style="background-color:${FILL[k]};background:${FILL[k]}"` : '';
-      return `<td${st}>${escH(tsv[i])}</td>`;
+      const S = STYLE[k] || { t: 'txt', al: 'left' };
+      let raw = rowObj.cell[k]; if (raw == null) raw = '';
+      let txt = tsv[i], attr = '', nf = S.nf;
+      if (nf === 'AMT') nf = cur === 'KRW' ? ACC0 : ACC2;
+      const v = String(raw).trim();
+      if (S.t === 'f') { attr = ` x:fmla="${escH(txt)}"`; }
+      else if (S.t === 'date') { const n = serial(v); if (n != null) attr = ` x:num="${n}"`; }
+      else if (S.t === 'num' || (S.t === 'auto' && /^\d+(\.\d+)?$/.test(v))) { const n = parseFloat(v.replace(/,/g, '')); if (!isNaN(n)) attr = ` x:num="${n}"`; }
+      else if (S.t === 'pct') { const n = parseFloat(v) / 100; if (!isNaN(n)) attr = ` x:num="${n}"`; }
+      const css = ["font-family:'맑은 고딕';font-size:11pt;color:#000", 'border:.5pt solid #000;border-top:none',
+        `text-align:${S.al}`, `vertical-align:${S.va === 'top' ? 'top' : 'middle'}`, S.wrap ? 'white-space:normal' : 'white-space:nowrap'];
+      if (nf) css.push(`mso-number-format:"${nf.replace(/"/g, '&quot;')}"`);
+      if (S.bg) css.push(`background:${S.bg};mso-pattern:${S.bg} none`);
+      let inner = escH(txt);
+      if (S.wrap && /@/.test(v)) inner = v.split(/\s+/).map(escH).join("<br style='mso-data-placement:same-cell'>");   // 담당자: 이메일마다 줄바꿈
+      return `<td${attr}${S.bg ? ` bgcolor="${S.bg}"` : ''} style="${css.join(';')}">${inner}</td>`;
     }).join('');
-    return `<table><tr>${tds}</tr></table>`;
+    return '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table><tr>' + tds + '</tr></table></body></html>';
   }
 
   const api = { toHTML, FILL, yearOf, parseInvoice, linesFromItems, indexHistory, indexContract, buildRows, toTSV, COLS, FORMULA, sowKey, sameCompany, toISO, mapProduct };
@@ -688,7 +722,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     const sug = b.suggestRow || '';
     h += dupHtml + flagHtml + noteHtml
-      + `<div class="actions"><span>엑셀 행 번호</span><input class="rown" type="number" min="2" value="${b.dup ? b.dup.r : sug}" data-row><button data-copy>${b.dup ? '그래도 복사' : '이 행 복사'}</button><button data-copy-plain style="background:#64748b" title="AB칸 빨간 음영 없이 글자만 붙여넣기 (엑셀 기존 서식 유지)">서식 없이 복사</button><span class="how" data-how></span></div>`
+      + `<div class="actions"><span>엑셀 행 번호</span><input class="rown" type="number" min="2" value="${b.dup ? b.dup.r : sug}" data-row><button data-copy>${b.dup ? '그래도 복사' : '이 행 복사'}</button><span class="how" data-how></span></div>`
       + `<details open style="margin-top:8px"><summary class="how" style="cursor:pointer">엑셀에 붙여넣을 내용 (복사 버튼이 안 되면 이 칸을 클릭 → Ctrl+C)</summary><div class="msg warn" data-hint style="display:none"></div><textarea data-manual readonly rows="3" style="width:100%;margin-top:6px;font-size:12px;padding:6px;border:1px solid #cbd5e1;border-radius:8px"></textarea></details>`;
     el.innerHTML = h;
 
@@ -725,7 +759,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       setTimeout(() => btn.textContent = old, 5000);
     };
     el.querySelector('[data-copy]').addEventListener('click', ev => doCopy(ev.target, false));
-    el.querySelector('[data-copy-plain]').addEventListener('click', ev => doCopy(ev.target, true));
     // 아래 칸에서 직접 Ctrl+C 해도 빨간 음영이 같이 실리게
     manual.addEventListener('copy', e => { e.clipboardData.setData('text/plain', manual.value); e.clipboardData.setData('text/html', Core.toHTML(b, rowIn.value)); e.preventDefault(); });
     manual.addEventListener('focus', () => manual.select());
