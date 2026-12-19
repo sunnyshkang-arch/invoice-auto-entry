@@ -689,8 +689,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     rows = [];
     const box = $('results'); box.innerHTML = '';
     if (!state.cards.length) { box.innerHTML = '<div class="empty">아직 올린 인보이스가 없습니다.</div>'; return; }
+    const assigned = [];   // 이번 화면에서 이미 "새로 끼워 넣을 것"으로 잡은 행들의 원래 제안 번호
     state.cards.forEach(c => {
       const built = Core.buildRows(c.inv, { hist: state.hist, cs: state.cs });
+      // 같은 자리 근처에 여러 건을 넣으면, 앞에서 넣은 만큼 뒤 번호가 밀린다 → 순서대로 자동 +1
+      built.forEach(b => {
+        if (b.dup || !b.suggestRow) return;
+        const base = b.suggestRow, shift = assigned.filter(x => x <= base).length;
+        assigned.push(base); b.suggestRow = base + shift; b.shifted = shift;
+      });
       const card = document.createElement('div'); card.className = 'card';
       const total = c.inv.items.reduce((a, i) => a + i.amount, 0);
       const cur = (c.inv.items[0] || {}).cur || '';
@@ -732,7 +739,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const inputs = [...el.querySelectorAll('input[data-k]')], rowIn = el.querySelector('[data-row]'), how = el.querySelector('[data-how]');
     const refreshHow = () => {
       const r = rowIn.value;
-      how.innerHTML = r ? `<b>${r}번 행</b>에 빈 줄을 삽입(우클릭 → 삽입)한 뒤, <b>I${r}</b> 셀을 클릭하고 Ctrl+V` : '엑셀 행 번호를 입력하세요 (수식에 필요합니다)';
+      how.innerHTML = r ? `<b>${r}번 행</b>에 빈 줄을 삽입(우클릭 → 삽입)한 뒤, <b>I${r}</b> 셀을 클릭하고 Ctrl+V` + (b.shifted ? ` <span style="color:#b45309">(앞에서 넣을 인보이스 ${b.shifted}건 때문에 +${b.shifted} 반영)</span>` : '') : '엑셀 행 번호를 입력하세요 (수식에 필요합니다)';
     };
     inputs.forEach(i => i.addEventListener('input', () => { b.cell[i.dataset.k] = i.value; i.classList.toggle('chg', String(orig[i.dataset.k]) !== i.value); }));
     rowIn.addEventListener('input', refreshHow); refreshHow();
@@ -740,7 +747,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     // 복사 내용 = 글자(수식·값) + HTML(AB칸 빨간 음영). plain=true 면 음영 없이 글자만.
     const doCopy = async (btn, plain) => {
       if (!/^\d+$/.test(rowIn.value) || +rowIn.value < 2) { alert('엑셀 행 번호를 먼저 정확히 입력해 주세요. (붙여넣을 위치이며, AG·AH 수식이 이 번호의 같은 행 AD를 참조합니다)'); return; }
-      if (!confirm(`엑셀 ${rowIn.value}행에 붙여넣는 게 맞나요?\n\n수식(S·AC·AG~AJ)이 ${rowIn.value}행을 기준으로 만들어집니다.\n실제로 붙여넣을 행 번호와 다르면 [취소]를 누르고 "엑셀 행 번호"를 고쳐 주세요.`)) return;
       const tsv = Core.toTSV(b, rowIn.value);
       manual.value = tsv;
       // 보이는 칸을 전체 선택해 둔다 → 자동 복사가 막혀 있어도 Ctrl+C 한 번이면 복사됨
