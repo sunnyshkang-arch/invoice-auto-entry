@@ -346,7 +346,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return String(s || '').toLowerCase().replace(/statement\s+of\s+work/g, 'sow').replace(/client\s*schedule|cost\s*sharing/g, 'cs')
       .replace(/\bno\b\.?/g, '').replace(/[^a-z0-9]/g, '');
   }
-  function yearOf(s) { const m = /(\d+)/.exec(String(s || '')); return m ? +m[1] : null; }
+  function yearOf(s) {            // "3차연도" → 3 (차 앞의 숫자 우선, 없으면 첫 숫자)
+    const t = String(s || ''); const m = /(\d+)\s*차/.exec(t) || /(\d+)/.exec(t); return m ? +m[1] : null;
+  }
   const strip = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 
   /* ---------- hhhhh 기존 행 ---------- */
@@ -453,7 +455,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   /* ---------- 엑셀에 붙일 행 만들기 ---------- */
   const COLS = ['I 회사', 'J 고객', 'K NON cancel', 'L Total N차', 'M WHT서류', 'N WHT메일', 'O 인보이스No', 'P 발행일', 'Q SOW', 'R 연차', 'S left year', 'T 시작', 'U 종료', 'V 제품', 'W 지급조건', 'X PO', 'Y 담당자', 'Z 메모', 'AA 만기일', 'AB BofA입금', 'AC 경과일', 'AD 금액', 'AE 통화', 'AF 세율', 'AG 법인세', 'AH 지소세', 'AI 원천세', 'AJ 송금액'];
-  const FORMULA = { 'S left year': '=L{r}-R{r}', 'AC 경과일': '=TODAY()-AA{r}', 'AG 법인세': '=ROUND(+AD{r}*15%,0)', 'AH 지소세': '=ROUND(+AD{r}*1.5%,0)', 'AI 원천세': '=SUM(AG{r}:AH{r})', 'AJ 송금액': '=AD{r}-AI{r}' };
+  const FORMULA = { 'S left year': '=L{r}-R{r}', 'AC 경과일': '=TODAY()-AA{r}', 'AG 법인세': '=AD{r}*15%', 'AH 지소세': '=AD{r}*1.5%', 'AI 원천세': '=AG{r}+AH{r}', 'AJ 송금액': '=AD{r}-AI{r}' };
+
+  // 새로 만드는 행에서 빨간 음영을 넣을 칸 (AB = Date(BofA) 입금일, 처음엔 비어 있음)
+  const FILL = { 'AB BofA입금': '#FF0000' };
 
   function cleanClient(s) { return strip(s).replace(/\b(Company|Co\.,?\s*Ltd\.?|Corp\.?)\s*$/i, '').trim(); }
 
@@ -533,7 +538,55 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }).join('\t');
   }
 
-  const api = { parseInvoice, linesFromItems, indexHistory, indexContract, buildRows, toTSV, COLS, FORMULA, sowKey, sameCompany, toISO, mapProduct };
+  const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const serial = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000) : null; };
+
+  /* hhhhh 시트 최신 행(1346~1348행)의 셀 서식을 그대로 옮긴 표: 맑은 고딕 11, 가는 테두리(위쪽 없음), 세로 가운데,
+     칸별 표시형식·정렬·배경색. t: txt=글자 / auto=숫자면 숫자 / num=숫자 / date=날짜 / pct=% / f=수식 */
+  const DATEF = 'mm\\/dd\\/yyyy', ACC0 = '_-* #,##0_-;\\-* #,##0_-;_-* \\-_-;_-@_-', ACC2 = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* \\-_-;_-@_-';
+  const STYLE = {
+    'I 회사': { t: 'txt', al: 'left' }, 'J 고객': { t: 'txt', al: 'left' }, 'K NON cancel': { t: 'auto', al: 'left' }, 'L Total N차': { t: 'auto', al: 'left' },
+    'M WHT서류': { t: 'date', al: 'center', nf: DATEF }, 'N WHT메일': { t: 'date', al: 'center', nf: DATEF },
+    'O 인보이스No': { t: 'txt', al: 'left' }, 'P 발행일': { t: 'date', al: 'right', nf: DATEF }, 'Q SOW': { t: 'txt', al: 'left', va: 'top' },
+    'R 연차': { t: 'auto', al: 'left', nf: '0' }, 'S left year': { t: 'f', al: 'left', nf: '0' },
+    'T 시작': { t: 'date', al: 'center', nf: DATEF }, 'U 종료': { t: 'date', al: 'left', nf: DATEF },
+    'V 제품': { t: 'txt', al: 'left' }, 'W 지급조건': { t: 'txt', al: 'left' }, 'X PO': { t: 'txt', al: 'left' },
+    'Y 담당자': { t: 'txt', al: 'left', wrap: true }, 'Z 메모': { t: 'txt', al: 'left' },
+    'AA 만기일': { t: 'date', al: 'left', nf: DATEF }, 'AB BofA입금': { t: 'date', al: 'left', nf: DATEF, bg: '#FF0000' },
+    'AC 경과일': { t: 'f', al: 'right', nf: '0_ ;[Red]\\-0\\ ' },
+    'AD 금액': { t: 'num', al: 'right', nf: 'AMT', bg: '#FFC000' }, 'AE 통화': { t: 'txt', al: 'left' }, 'AF 세율': { t: 'pct', al: 'left', nf: '0.0%' },
+    'AG 법인세': { t: 'f', al: 'left', nf: ACC2 }, 'AH 지소세': { t: 'f', al: 'left', nf: ACC2 },
+    'AI 원천세': { t: 'f', al: 'left', nf: ACC2, bg: '#E2EFDA' }, 'AJ 송금액': { t: 'f', al: 'center', nf: ACC2 }
+  };
+
+  function toHTML(rowObj, rowNum) {
+    const tsv = toTSV(rowObj, rowNum).split('\t');
+    const cur = String(rowObj.cell['AE 통화'] || '').toUpperCase();
+    const classes = [], cls = {};     // 같은 서식은 같은 class 로 (엑셀은 <style> 의 class 서식을 가장 잘 읽는다)
+    const tds = COLS.map((k, i) => {
+      const S = STYLE[k] || { t: 'txt', al: 'left' };
+      let raw = rowObj.cell[k]; if (raw == null) raw = '';
+      let txt = tsv[i], attr = '', nf = S.nf;
+      if (nf === 'AMT') nf = cur === 'KRW' ? ACC0 : ACC2;
+      const v = String(raw).trim();
+      if (S.t === 'date') { const n = serial(v); if (n != null) attr = ` x:num="${n}"`; }
+      else if (S.t === 'num' || (S.t === 'auto' && /^\d+(\.\d+)?$/.test(v))) { const n = parseFloat(v.replace(/,/g, '')); if (!isNaN(n)) attr = ` x:num="${n}"`; }
+      else if (S.t === 'pct') { const n = parseFloat(v) / 100; if (!isNaN(n)) attr = ` x:num="${n}"`; }
+      const css = ['font-family:"맑은 고딕"', 'font-size:11.0pt', 'color:windowtext', 'border-left:.5pt solid windowtext', 'border-right:.5pt solid windowtext', 'border-top:.5pt solid windowtext', 'border-bottom:.5pt solid windowtext',
+        `text-align:${S.al}`, `vertical-align:${S.va === 'top' ? 'top' : 'middle'}`, S.wrap ? 'white-space:normal' : 'white-space:nowrap'];
+      if (nf) css.push(`mso-number-format:"${nf}"`); else css.push('mso-number-format:General');
+      if (S.bg) css.push(`background:${S.bg}`, 'mso-pattern:auto none');
+      const key = css.join(';');
+      if (!(key in cls)) { cls[key] = 'xl' + (classes.length + 1); classes.push(key); }
+      let inner = escH(txt);
+      if (S.wrap && /@/.test(v)) inner = v.split(/\s+/).map(escH).join("<br style='mso-data-placement:same-cell'>");   // 담당자: 이메일마다 줄바꿈
+      return `<td class=${cls[key]}${attr}>${inner}</td>`;
+    }).join('');
+    const style = classes.map((c, i) => `.xl${i + 1}{${c}}`).join('\n');
+    return '<style>\ntable{border-collapse:collapse}\n' + style + '\n</style><table><tr>' + tds + '</tr></table>';
+  }
+
+  const api = { toHTML, FILL, yearOf, parseInvoice, linesFromItems, indexHistory, indexContract, buildRows, toTSV, COLS, FORMULA, sowKey, sameCompany, toISO, mapProduct };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InvCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -661,7 +714,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         + (k === 'K NON cancel' && b.kEvidence ? `<div class="ev">근거: ${esc(b.kEvidence)}</div>` : '')
         + (k === 'L Total N차' && b.lEvidence ? `<div class="ev">근거: ${esc(b.lEvidence)}</div>` : '') + '</div>';
     }
-    h += '<div class="full auto">엑셀 수식으로 자동 계산: S(left year), AC(경과일), AF 16.5%, AG 법인세, AH 지방소득세, AI 원천세, AJ 송금액 · 비워 두는 칸: A~H(Referral), M·N(WHT), AB(BofA 입금일)</div></div>';
+    h += '<div class="full auto">엑셀 수식으로 자동 계산: S(left year), AC(경과일), AF 16.5%, AG 법인세(=AD×15%), AH 지방소득세(=AD×1.5%), AI(=AG+AH), AJ(=AD-AI) — <b>수식은 위의 "엑셀 행 번호" 기준</b>이니 붙이기 전에 번호를 꼭 확인하세요 · 비워 두는 칸: A~H(Referral), M·N(WHT), AB(BofA 입금일)</div></div>';
     const flagHtml = b.flags.length ? `<div class="msg warn"><b>확인이 필요해요</b><ul>${b.flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>` : '';
     const noteHtml = b.notes.length ? `<div class="msg info"><b>이전 행과 다른 점</b><ul>${b.notes.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>` : '';
     let dupHtml = '';
@@ -672,7 +725,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     const sug = b.suggestRow || '';
     h += dupHtml + flagHtml + noteHtml
-      + `<div class="actions"><span>엑셀 행 번호</span><input class="rown" type="number" min="2" value="${b.dup ? b.dup.r : sug}" data-row><button data-copy>${b.dup ? '그래도 복사' : '이 행 복사'}</button><span class="how" data-how></span></div>`
+      + `<div class="actions"><span>엑셀 행 번호</span><input class="rown" type="number" min="2" value="${b.dup ? b.dup.r : sug}" data-row><button data-copy>${b.dup ? '그래도 복사' : '이 행 복사'}</button><button data-red style="background:#dc2626" title="비어 있는 빨간 칸을 복사합니다. 행을 붙여넣은 뒤 엑셀 AB(Date BofA) 셀에 Ctrl+V">AB 빨간 칸 복사</button><span class="how" data-how></span></div>`
       + `<details open style="margin-top:8px"><summary class="how" style="cursor:pointer">엑셀에 붙여넣을 내용 (복사 버튼이 안 되면 이 칸을 클릭 → Ctrl+C)</summary><div class="msg warn" data-hint style="display:none"></div><textarea data-manual readonly rows="3" style="width:100%;margin-top:6px;font-size:12px;padding:6px;border:1px solid #cbd5e1;border-radius:8px"></textarea></details>`;
     el.innerHTML = h;
 
@@ -684,18 +737,42 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     inputs.forEach(i => i.addEventListener('input', () => { b.cell[i.dataset.k] = i.value; i.classList.toggle('chg', String(orig[i.dataset.k]) !== i.value); }));
     rowIn.addEventListener('input', refreshHow); refreshHow();
     const manual = el.querySelector('[data-manual]'), det = el.querySelector('details'), hint = el.querySelector('[data-hint]');
-    el.querySelector('[data-copy]').addEventListener('click', async ev => {
-      if (!rowIn.value) { alert('엑셀 행 번호를 먼저 입력해 주세요. (붙여넣을 위치입니다)'); return; }
+    // 복사 내용 = 글자(수식·값) + HTML(AB칸 빨간 음영). plain=true 면 음영 없이 글자만.
+    const doCopy = async (btn, plain) => {
+      if (!/^\d+$/.test(rowIn.value) || +rowIn.value < 2) { alert('엑셀 행 번호를 먼저 정확히 입력해 주세요. (붙여넣을 위치이며, AG·AH 수식이 이 번호의 같은 행 AD를 참조합니다)'); return; }
+      if (!confirm(`엑셀 ${rowIn.value}행에 붙여넣는 게 맞나요?\n\n수식(S·AC·AG~AJ)이 ${rowIn.value}행을 기준으로 만들어집니다.\n실제로 붙여넣을 행 번호와 다르면 [취소]를 누르고 "엑셀 행 번호"를 고쳐 주세요.`)) return;
       const tsv = Core.toTSV(b, rowIn.value);
       manual.value = tsv;
       // 보이는 칸을 전체 선택해 둔다 → 자동 복사가 막혀 있어도 Ctrl+C 한 번이면 복사됨
       det.open = true; manual.focus(); manual.select();
       let ok = false;
+      const onCopy = e => { e.clipboardData.setData('text/plain', tsv); e.preventDefault(); };
+      document.addEventListener('copy', onCopy);
       try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-      if (!ok) { try { await navigator.clipboard.writeText(tsv); ok = true; } catch (e) { ok = false; } }
-      const btn = ev.target, old = b.dup ? '그래도 복사' : '이 행 복사';
+      document.removeEventListener('copy', onCopy);
+      if (!ok) {
+        try {
+          await navigator.clipboard.writeText(tsv); ok = true;
+        } catch (e) { try { await navigator.clipboard.writeText(tsv); ok = true; } catch (e2) { ok = false; } }
+      }
+      const old = btn.dataset.old || btn.textContent; btn.dataset.old = old;
       if (ok) { btn.textContent = '복사됨 ✓ 엑셀에서 Ctrl+V'; hint.textContent = ''; hint.style.display = 'none'; }
       else { btn.textContent = '아래 칸이 선택됨 → Ctrl+C'; hint.style.display = 'block'; hint.textContent = '이 컴퓨터는 자동 복사가 막혀 있습니다. 아래 칸이 전체 선택되어 있으니 키보드에서 Ctrl+C 를 누른 뒤, 엑셀에서 Ctrl+V 하세요.'; }
+      setTimeout(() => btn.textContent = old, 5000);
+    };
+    el.querySelector('[data-copy]').addEventListener('click', ev => doCopy(ev.target, false));
+    // 빨간 음영 칸 복사: 비어 있는 빨간 칸 하나(테두리·날짜 서식 포함)를 복사 → 엑셀 AB(Date BofA) 셀에 Ctrl+V
+    el.querySelector('[data-red]').addEventListener('click', ev => {
+      const btn = ev.target, keep = manual.value;
+      const html = '<style>.xl1{font-family:"맑은 고딕";font-size:11.0pt;color:windowtext;border:.5pt solid windowtext;text-align:left;vertical-align:middle;white-space:nowrap;mso-number-format:"mm\\/dd\\/yyyy";background:#FF0000;mso-pattern:auto none}</style><table><tr><td class=xl1></td></tr></table>';
+      manual.value = ' '; manual.focus(); manual.select();
+      const onCopy = e => { e.clipboardData.setData('text/plain', ''); e.clipboardData.setData('text/html', html); e.preventDefault(); };
+      document.addEventListener('copy', onCopy);
+      let ok = false; try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+      document.removeEventListener('copy', onCopy);
+      manual.value = keep;
+      const old = btn.dataset.old || btn.textContent; btn.dataset.old = old;
+      btn.textContent = ok ? '복사됨 ✓ 엑셀 AB칸에서 Ctrl+V' : '복사가 막혀 있습니다';
       setTimeout(() => btn.textContent = old, 5000);
     });
     manual.addEventListener('focus', () => manual.select());
